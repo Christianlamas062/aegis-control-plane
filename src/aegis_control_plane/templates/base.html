@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="aegis-csrf" content="{{ principal.csrf_token if principal else '' }}" />
+  <title>Aegis Control Plane</title>
+  <link rel="stylesheet" href="/static/aegis.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/ui">AEGIS ZERO-TRUST CONTROL PLANE</a>
+    {% if principal %}
+    <nav class="nav-links">
+      <a class="nav-link {% if active_nav == 'dashboard' %}active{% endif %}" href="/ui">Overview</a>
+      <a class="nav-link {% if active_nav == 'traces' %}active{% endif %}" href="/ui/traces">Traces &amp; Waterfall</a>
+      <a class="nav-link {% if active_nav == 'hitl' %}active{% endif %}" href="/ui/hitl">HITL Queue</a>
+      <a class="nav-link {% if active_nav == 'tenants' %}active{% endif %}" href="/ui/tenants">Tenants &amp; Kill-Switch</a>
+      <a class="nav-link {% if active_nav == 'policies' %}active{% endif %}" href="/ui/policies">Policies &amp; Audit</a>
+    </nav>
+    <div class="meta-right">
+      <span class="badge">{{ principal.role }}{% if principal.tenant_scope %} ({{ principal.tenant_scope }}){% endif %}</span>
+      <form method="post" action="/logout">
+        <button class="btn" type="submit">Sign Out</button>
+      </form>
+    </div>
+    {% endif %}
+  </header>
+
+  <main class="container">
+    <div id="cpToast" class="toast-banner toast-hidden"></div>
+    {% block content %}{% endblock %}
+  </main>
+
+  <script src="/static/aegis-partial.js" defer></script>
+</body>
+</html>

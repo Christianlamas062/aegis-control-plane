@@ -1,0 +1,26 @@
+state_db_path: /app/data/control_plane_state.db
+default_window_hours: 24
+max_window_hours: 720
+cache_ttl_seconds: 2.0
+
+nodes:
+  - node_id: node-firewall-local
+    component: aegis-action-firewall
+    mode: sqlite_ro
+    region: docker-local
+    db_path: /mnt/firewall/demo_firewall.db
+    base_url: http://aegis-action-firewall:8081
+
+  - node_id: node-rag-local
+    component: aegis-rag-ingest
+    mode: sqlite_ro
+    region: docker-local
+    db_path: /mnt/rag/rag_ingest_ledger.db
+    base_url: http://aegis-rag-ingest:8082
+
+  - node_id: node-vault-local
+    component: aegis-tenant-vault
+    mode: sqlite_ro
+    region: docker-local
+    db_path: /mnt/vault/tenant_vault_ledger.db
+    base_url: http://aegis-tenant-vault:8083

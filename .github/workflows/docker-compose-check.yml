@@ -1,0 +1,42 @@
+name: Docker Compose Config & Control Plane Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout aegis-control-plane
+        uses: actions/checkout@v4
+
+      - name: Prepare sibling build context placeholders for Compose validation
+        run: |
+          mkdir -p ../aegis-action-firewall ../aegis-rag-ingest ../aegis-tenant-vault deploy/keys
+          touch deploy/keys/firewall_context_private.pem \
+                deploy/keys/firewall_context_public.pem \
+                deploy/keys/host_executor_public.pem
+
+      - name: Validate Docker Compose schema
+        env:
+          AEGIS_CONTROL_PLANE_ADMIN_TOKEN: ci-placeholder-admin-token-000000000000
+          AEGIS_CONSOLE_TOKEN: ci-placeholder-console-token-0000000000
+          AEGIS_S2S_SIGNING_SECRET: ci-placeholder-s2s-secret-000000000000
+          AEGIS_MASTER_KEK: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+        run: |
+          docker compose -f deploy/docker-compose.yml config --quiet
+
+      - name: Validate control_plane.docker.yaml syntax
+        run: |
+          python3 -m pip install --no-cache-dir pyyaml
+          python3 -c "import yaml; data = yaml.safe_load(open('deploy/control_plane.docker.yaml', encoding='utf-8')); assert 'nodes' in data and len(data['nodes']) == 3"
+
+      - name: Build aegis-control-plane Docker image
+        run: |
+          docker build -t aegis-control-plane:ci-check .

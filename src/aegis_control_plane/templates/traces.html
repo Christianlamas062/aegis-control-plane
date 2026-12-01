@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel">
+  <div class="panel-hdr">
+    <span class="panel-title">Multi-Node Traces (Window {{ window_hours }}h)</span>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Trace ID</th>
+        <th>Tenant</th>
+        <th>Spans</th>
+        <th>Nodes</th>
+        <th>Latency</th>
+        <th>Biba</th>
+        <th>Inspect</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for t in traces %}
+      <tr>
+        <td class="mono">{{ t.trace_id }}</td>
+        <td class="mono">{{ t.tenant_id }}</td>
+        <td class="mono">{{ t.span_count }}</td>
+        <td class="mono">{{ t.nodes|join(", ") }}</td>
+        <td class="mono">{{ t.total_latency_ms }} ms</td>
+        <td>
+          {% if t.taint_integrity == "LOW" %}
+          <span class="badge badge-danger">LOW</span>
+          {% else %}
+          <span class="badge badge-ok">CLEAN</span>
+          {% endif %}
+        </td>
+        <td>
+          <button class="btn" type="button" data-action="load-waterfall" data-trace-id="{{ t.trace_id }}">View Waterfall</button>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="muted">No traces available.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<div id="waterfallContainer">
+  {% include "partials/waterfall.html" %}
+</div>
+{% endblock %}

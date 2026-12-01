@@ -1,0 +1,67 @@
+<div class="kpi-grid">
+  <div class="card">
+    <div class="card-label">Correlated Traces</div>
+    <div class="card-val">{{ kpis.total_traces }}</div>
+    <div class="card-sub mono">{{ kpis.total_events }} mirrored events</div>
+  </div>
+  <div class="card">
+    <div class="card-label">P50 / P95 Latency</div>
+    <div class="card-val card-val-nowrap">{{ kpis.p50_latency_ms }} / {{ kpis.p95_latency_ms }} ms</div>
+    <div class="card-sub">Window: {% if kpis.window_hours == 0 %}All time{% else %}{{ kpis.window_hours }}h{% endif %}</div>
+  </div>
+  <div class="card">
+    <div class="card-label">Tokens Saved (RAG)</div>
+    <div class="card-val">{{ kpis.tokens_saved }}</div>
+    <div class="card-sub mono">{{ kpis.tokens_used }} clean tokens used</div>
+  </div>
+  <div class="card">
+    <div class="card-label">Security Blocks</div>
+    <div class="card-val">{{ kpis.security_blocks }}</div>
+    <div class="card-sub">Biba / SSRF / Quarantine / Deny</div>
+  </div>
+  <div class="card">
+    <div class="card-label">Nodes Online</div>
+    <div class="card-val">{{ kpis.nodes_online }} / {{ kpis.nodes_total }}</div>
+    <div class="card-sub mono">State WAL: {{ wal_mode }}</div>
+  </div>
+</div>
+
+<section class="panel">
+  <div class="panel-hdr">
+    <span class="panel-title">Node Health &amp; Sync Cursors</span>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Node ID</th>
+        <th>Component</th>
+        <th>Mode</th>
+        <th>Region</th>
+        <th>Status</th>
+        <th>WAL / Transport</th>
+        <th>Cursor</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for n in nodes %}
+      <tr>
+        <td class="mono">{{ n.node_id }}</td>
+        <td class="mono">{{ n.component }}</td>
+        <td class="mono">{{ n.mode }}</td>
+        <td class="mono">{{ n.region }}</td>
+        <td>
+          {% if n.status == "ONLINE" %}
+          <span class="badge badge-ok">ONLINE</span>
+          {% elif n.status == "DEGRADED" %}
+          <span class="badge badge-warn">DEGRADED</span>
+          {% else %}
+          <span class="badge badge-danger">OFFLINE</span>
+          {% endif %}
+        </td>
+        <td class="mono">{{ n.wal_mode }}</td>
+        <td class="mono">{{ n.last_source_event_id }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>

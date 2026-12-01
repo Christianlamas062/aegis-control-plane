@@ -1,0 +1,116 @@
+name: aegis-zero-trust
+
+services:
+  aegis-action-firewall:
+    build:
+      context: ../../aegis-action-firewall
+      dockerfile: Dockerfile
+    container_name: aegis-action-firewall
+    restart: unless-stopped
+    environment:
+      AEGIS_CONSOLE_TOKEN: ${AEGIS_CONSOLE_TOKEN:?AEGIS_CONSOLE_TOKEN is required}
+      AEGIS_LEDGER_PATH: /app/data/demo_firewall.db
+      AEGIS_POLICIES_PATH: /app/config/policies.yaml
+      AEGIS_FIREWALL_CONTEXT_KEY_PATH: /app/keys/firewall_context_private.pem
+    volumes:
+      - firewall_data:/app/data
+      - ./keys/firewall_context_private.pem:/app/keys/firewall_context_private.pem:ro
+    ports:
+      - "127.0.0.1:8081:8081"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  aegis-tenant-vault:
+    build:
+      context: ../../aegis-tenant-vault
+      dockerfile: Dockerfile
+    container_name: aegis-tenant-vault
+    restart: unless-stopped
+    environment:
+      AEGIS_MASTER_KEK: ${AEGIS_MASTER_KEK:?AEGIS_MASTER_KEK is required}
+      AEGIS_S2S_SIGNING_SECRET: ${AEGIS_S2S_SIGNING_SECRET:?AEGIS_S2S_SIGNING_SECRET is required}
+      AEGIS_VAULT_POLICY_PATH: /app/config/tenants_policy.yaml
+      AEGIS_VAULT_LEDGER_PATH: /app/data/tenant_vault_ledger.db
+      AEGIS_VAULT_SECRETS_DB_PATH: /app/data/local_vault.enc.db
+      AEGIS_KEYS_DIR: /app/keys
+      AEGIS_CONTEXT_PUBLIC_KEY_PATH: /app/keys/firewall_context_public.pem
+      AEGIS_EXECUTOR_PUBLIC_KEY_PATH: /app/keys/host_executor_public.pem
+    volumes:
+      - vault_data:/app/data
+      - ./keys/firewall_context_public.pem:/app/keys/firewall_context_public.pem:ro
+      - ./keys/host_executor_public.pem:/app/keys/host_executor_public.pem:ro
+    ports:
+      - "127.0.0.1:8083:8083"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8083/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  aegis-rag-ingest:
+    build:
+      context: ../../aegis-rag-ingest
+      dockerfile: Dockerfile
+    container_name: aegis-rag-ingest
+    restart: unless-stopped
+    depends_on:
+      aegis-tenant-vault:
+        condition: service_healthy
+    environment:
+      AEGIS_RAG_POLICY_PATH: /app/config/ingest_policy.yaml
+      AEGIS_RAG_DB_PATH: /app/data/rag_ingest_ledger.db
+      AEGIS_VAULT_TAINT_URL: http://aegis-tenant-vault:8083
+      AEGIS_S2S_SIGNING_SECRET: ${AEGIS_S2S_SIGNING_SECRET:?AEGIS_S2S_SIGNING_SECRET is required}
+    volumes:
+      - rag_data:/app/data
+    ports:
+      - "127.0.0.1:8082:8082"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  aegis-control-plane:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: aegis-control-plane
+    restart: unless-stopped
+    depends_on:
+      aegis-action-firewall:
+        condition: service_healthy
+      aegis-rag-ingest:
+        condition: service_healthy
+      aegis-tenant-vault:
+        condition: service_healthy
+    environment:
+      AEGIS_CONTROL_PLANE_ADMIN_TOKEN: ${AEGIS_CONTROL_PLANE_ADMIN_TOKEN:?AEGIS_CONTROL_PLANE_ADMIN_TOKEN is required}
+      AEGIS_S2S_SIGNING_SECRET: ${AEGIS_S2S_SIGNING_SECRET:?AEGIS_S2S_SIGNING_SECRET is required}
+      AEGIS_CONTROL_PLANE_CONFIG: /app/config/control_plane.docker.yaml
+    volumes:
+      - control_plane_data:/app/data
+      - firewall_data:/mnt/firewall:ro
+      - rag_data:/mnt/rag:ro
+      - vault_data:/mnt/vault:ro
+      - ./control_plane.docker.yaml:/app/config/control_plane.docker.yaml:ro
+    ports:
+      - "127.0.0.1:8090:8090"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  firewall_data:
+  rag_data:
+  vault_data:
+  control_plane_data:

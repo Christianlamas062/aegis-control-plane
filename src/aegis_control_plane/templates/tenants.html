@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel">
+  <div class="panel-hdr">
+    <span class="panel-title">Multi-Tenant Security Posture</span>
+  </div>
+  {% include "partials/tenants_table.html" %}
+</section>
+
+<section class="panel">
+  <div class="panel-hdr">
+    <span class="panel-title">Tenant Kill-Switch &amp; Crypto-Shredding (ADMIN Only)</span>
+  </div>
+  <div class="panel-body">
+    {% if principal.role == "ADMIN" %}
+    <form class="form-row" data-ajax-action="suspend-tenant">
+      <select name="node_id">
+        {% for n in nodes %}
+        <option value="{{ n.node_id }}">{{ n.node_id }} ({{ n.component }})</option>
+        {% endfor %}
+      </select>
+      <input type="text" name="tenant_id" placeholder="tenant_id" required />
+      <input type="text" name="reason" placeholder="Incident reason" required />
+      <input type="text" name="confirmation" placeholder="SUSPEND &lt;tenant_id&gt;" required />
+      <label class="muted"><input type="checkbox" name="crypto_shred" /> crypto_shred=True</label>
+      <button class="btn btn-danger" type="submit">Execute Kill-Switch</button>
+    </form>
+    {% else %}
+    <p class="muted">Disabled: AUDITOR_READONLY role cannot execute tenant kill-switches.</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

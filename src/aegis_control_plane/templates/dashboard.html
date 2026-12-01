@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="panel">
+  <div class="panel-hdr">
+    <span class="panel-title">Global Security &amp; Telemetry Posture ({% if window_hours == 0 %}All Time{% else %}Last {{ window_hours }}h{% endif %})</span>
+    <div class="form-row">
+      <a class="btn {% if window_hours == 24 %}btn-primary{% endif %}" href="/ui?window_hours=24">24h</a>
+      <a class="btn {% if window_hours == 168 %}btn-primary{% endif %}" href="/ui?window_hours=168">7d</a>
+      <a class="btn {% if window_hours == 0 %}btn-primary{% endif %}" href="/ui?window_hours=0">All</a>
+      {% if principal.role == "ADMIN" %}
+      <button class="btn btn-primary" type="button" data-action="sync-nodes">Sync Nodes Now</button>
+      {% else %}
+      <span class="badge badge-warn">READ-ONLY AUDITOR</span>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div id="kpiCardsContainer" data-window-hours="{{ window_hours }}" data-poll-url="/ui/partials/kpi-cards?window_hours={{ window_hours }}">
+  {% include "partials/kpi_cards.html" %}
+</div>
+
+<section class="panel">
+  <div class="panel-hdr">
+    <span class="panel-title">Recent Security Alerts (Deduplicated)</span>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Severity</th>
+        <th>Status</th>
+        <th>Node / Component</th>
+        <th>Tenant</th>
+        <th>Trace ID</th>
+        <th>Message</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for a in alerts %}
+      <tr>
+        <td><span class="badge badge-danger">{{ a.severity }}</span></td>
+        <td class="mono">{{ a.status_code }}</td>
+        <td class="mono">{{ a.node_id }} ({{ a.component }})</td>
+        <td class="mono">{{ a.tenant_id }}</td>
+        <td><a class="nav-link mono" href="/ui/traces?trace_id={{ a.trace_id }}">{{ a.trace_id }}</a></td>
+        <td>{{ a.message }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="muted">No security alerts triggered in this window.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="panel">
+  <div class="panel-hdr">
+    <span class="panel-title">Recent Correlated Traces</span>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Trace ID</th>
+        <th>Tenant</th>
+        <th>Nodes / Regions</th>
+        <th>Total Latency</th>
+        <th>Tokens Saved</th>
+        <th>Biba Status</th>
+        <th>Latest Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for t in traces %}
+      <tr>
+        <td><a class="nav-link mono" href="/ui/traces?trace_id={{ t.trace_id }}">{{ t.trace_id }}</a></td>
+        <td class="mono">{{ t.tenant_id }}</td>
+        <td class="mono">{{ t.nodes|join(", ") }} ({{ t.regions|join(", ") }})</td>
+        <td class="mono">{{ t.total_latency_ms }} ms</td>
+        <td class="mono">{{ t.tokens_saved }}</td>
+        <td>
+          {% if t.taint_integrity == "LOW" %}
+          <span class="badge badge-danger">LOW (TAINTED)</span>
+          {% else %}
+          <span class="badge badge-ok">CLEAN</span>
+          {% endif %}
+        </td>
+        <td class="mono">{{ t.latest_status }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="muted">No traces recorded in current window.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

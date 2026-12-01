@@ -1,0 +1,36 @@
+<table>
+  <thead>
+    <tr>
+      <th>Tenant ID</th>
+      <th>Status</th>
+      <th>Backend / Namespace</th>
+      <th>Active Leases</th>
+      <th>Tainted Traces</th>
+      <th>Quarantined Docs</th>
+      <th>Window Blocks</th>
+      <th>Nodes</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for t in tenants %}
+    <tr>
+      <td class="mono">{{ t.tenant_id }}</td>
+      <td>
+        {% if t.status == "ACTIVE" %}
+        <span class="badge badge-ok">ACTIVE</span>
+        {% else %}
+        <span class="badge badge-danger">{{ t.status }}</span>
+        {% endif %}
+      </td>
+      <td class="mono">{{ t.backend }}{% if t.vault_namespace %} ({{ t.vault_namespace }}){% endif %}</td>
+      <td class="mono">{{ t.active_leases }}</td>
+      <td class="mono">{{ t.tainted_traces }}</td>
+      <td class="mono">{{ t.quarantined_docs }}</td>
+      <td class="mono">{{ t.security_blocks_window }}</td>
+      <td class="mono">{{ t.node_ids|join(", ") }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="8" class="muted">No tenants discovered across nodes.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>

@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel">
+  <div class="panel-hdr">
+    <span class="panel-title">Safe Whitelisted Policy Calibration</span>
+  </div>
+  <div class="panel-body">
+    {% for p in policies %}
+    <div class="card">
+      <div class="card-label">{{ p.policy_name }} (node: {{ p.node_id }})</div>
+      <div class="card-sub mono">Current: {{ p.current_values }}</div>
+      {% if principal.role == "ADMIN" %}
+      <form class="form-row" data-ajax-action="update-policy">
+        <input type="hidden" name="policy_name" value="{{ p.policy_name }}" />
+        <select name="key_name">
+          {% for k in p.allowed_keys %}
+          <option value="{{ k }}">{{ k }}</option>
+          {% endfor %}
+        </select>
+        <input type="number" step="1" name="value" placeholder="New numeric value" required />
+        <button class="btn btn-primary" type="submit">Apply Policy Update</button>
+      </form>
+      {% else %}
+      <span class="badge badge-warn">AUDITOR_READONLY: edits disabled</span>
+      {% endif %}
+    </div>
+    {% else %}
+    <p class="muted">No editable policies configured.</p>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-hdr">
+    <span class="panel-title">Operator Audit Log</span>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Time</th>
+        <th>Operator</th>
+        <th>Role</th>
+        <th>Action</th>
+        <th>Target</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for rec in audit_records %}
+      <tr>
+        <td class="mono">{{ rec.created_at }}</td>
+        <td class="mono">{{ rec.operator_id }}</td>
+        <td><span class="badge">{{ rec.role }}</span></td>
+        <td class="mono">{{ rec.action }}</td>
+        <td class="mono">{{ rec.target }}</td>
+        <td class="mono">{{ rec.status }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="muted">No operator actions recorded yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

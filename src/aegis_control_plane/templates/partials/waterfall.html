@@ -1,0 +1,65 @@
+<section class="panel">
+  <div class="panel-hdr">
+    <span class="panel-title">
+      {% if waterfall %}
+      Cross-Node Waterfall: <span class="mono">{{ waterfall.trace_id }}</span>
+      {% else %}
+      Select a Trace to Inspect Cross-Node Waterfall
+      {% endif %}
+    </span>
+    {% if waterfall %}
+    <div class="form-row">
+      {% if waterfall.taint_watermark and waterfall.taint_watermark.min_biba_integrity == "LOW" %}
+      <span class="badge badge-danger">TAINT WATERMARK: LOW</span>
+      {% else %}
+      <span class="badge badge-ok">CLEAN INTEGRITY</span>
+      {% endif %}
+      <a class="btn" href="/api/v1/traces/{{ waterfall.trace_id }}/forensic-bundle">Export Forensic Bundle (JSON)</a>
+    </div>
+    {% endif %}
+  </div>
+  {% if waterfall %}
+  <div class="panel-body">
+    <p class="mono muted">
+      Tenant: {{ waterfall.tenant_id }} | Total Latency: {{ waterfall.total_latency_ms }} ms |
+      Tokens Saved: {{ waterfall.total_tokens_saved }} | Bottleneck: {{ waterfall.bottleneck_stage }} @ {{ waterfall.bottleneck_node }}
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Node / Region</th>
+          <th>Component</th>
+          <th>Stage</th>
+          <th>Status</th>
+          <th>Latency Bar</th>
+          <th>Latency (ms)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in waterfall.spans %}
+        <tr>
+          <td class="mono">{{ s.node_id }} ({{ s.region }})</td>
+          <td class="mono">{{ s.component }}</td>
+          <td class="mono">{{ s.stage }}</td>
+          <td>
+            {% if "BLOCKED" in s.status or s.status == "QUARANTINED" or s.status == "DENY" %}
+            <span class="badge badge-danger">{{ s.status }}</span>
+            {% else %}
+            <span class="badge badge-ok">{{ s.status }}</span>
+            {% endif %}
+          </td>
+          <td>
+            <span class="wf-track">
+              <span class="wf-bar {% if 'BLOCKED' in s.status or s.status == 'QUARANTINED' %}wf-bar-danger{% endif %} w-pct-{{ s.bar_pct_bucket }}"></span>
+            </span>
+          </td>
+          <td class="mono">{{ s.latency_ms }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="panel-body muted">No trace waterfall selected.</div>
+  {% endif %}
+</section>

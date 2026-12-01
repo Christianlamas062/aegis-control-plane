@@ -1,0 +1,53 @@
+<table>
+  <thead>
+    <tr>
+      <th>Item ID</th>
+      <th>Type / Node</th>
+      <th>Tenant / Trace</th>
+      <th>Resource</th>
+      <th>Risk</th>
+      <th>Reason Codes</th>
+      <th>Actions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for it in items %}
+    <tr>
+      <td class="mono">{{ it.item_id }}</td>
+      <td class="mono">{{ it.source_type }} ({{ it.node_id }})</td>
+      <td class="mono">{{ it.tenant_id }} / {{ it.trace_id }}</td>
+      <td class="mono">{{ it.resource }}</td>
+      <td><span class="badge badge-warn">{{ it.risk_score }}</span></td>
+      <td class="mono">{{ it.reason_codes|join(", ") }}</td>
+      <td>
+        {% if it.source_type == "RAG_QUARANTINE" %}
+        <div class="form-row">
+          <button
+            class="btn btn-approve"
+            type="button"
+            data-action="hitl-decide"
+            data-item-id="{{ it.item_id }}"
+            data-node-id="{{ it.node_id }}"
+            data-decision="APPROVE"
+            {% if principal.role != "ADMIN" %}disabled{% endif %}
+          >Approve</button>
+          <button
+            class="btn btn-danger"
+            type="button"
+            data-action="hitl-decide"
+            data-item-id="{{ it.item_id }}"
+            data-node-id="{{ it.node_id }}"
+            data-decision="REJECT"
+            {% if principal.role != "ADMIN" %}disabled{% endif %}
+          >Reject</button>
+        </div>
+        {% else %}
+        <span class="muted">Inspect in Firewall Node</span>
+        {% endif %}
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="muted">No pending HITL items across reachable nodes.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>

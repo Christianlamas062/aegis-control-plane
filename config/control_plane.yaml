@@ -1,0 +1,58 @@
+state_db_path: ./data/control_plane_state.db
+default_window_hours: 24
+max_window_hours: 720
+cache_ttl_seconds: 2.0
+
+nodes:
+  - node_id: node-rag-local
+    component: aegis-rag-ingest
+    mode: sqlite_ro
+    region: local
+    db_path: C:/Users/Usuario/Desktop/proyectos/aegis-rag-ingest/data/rag_ingest_ledger.db
+
+  - node_id: node-vault-local
+    component: aegis-tenant-vault
+    mode: sqlite_ro
+    region: local
+    db_path: C:/Users/Usuario/Desktop/proyectos/aegis-tenant-vault/data/tenant_vault_ledger.db
+
+  - node_id: node-firewall-local
+    component: aegis-action-firewall
+    mode: sqlite_ro
+    region: local
+    db_path: C:/Users/Usuario/Desktop/proyectos/aegis-action-firewall/data/demo_firewall.db
+
+  - node_id: node-mail-local
+    component: aegis-mail-triage
+    mode: sqlite_ro
+    region: local
+    db_path: C:/Users/Usuario/Desktop/proyectos/aegis-mail-triage/data/mail_triage.db
+
+  - node_id: node-sentinel-local
+    component: reddit-sentinel
+    mode: sqlite_ro
+    region: local
+    db_path: C:/Users/Usuario/Desktop/proyectos/data/sentinel_state.db
+
+editable_policies:
+  rag-ingest-policy:
+    node_id: node-rag-local
+    file_path: C:/Users/Usuario/Desktop/proyectos/aegis-rag-ingest/config/ingest_policy.yaml
+    allowed_keys:
+      - quarantine_risk_threshold
+      - max_redirects
+      - chunk_size_chars
+      - max_response_bytes
+    numeric_ranges:
+      quarantine_risk_threshold:
+        min_value: 20
+        max_value: 95
+      max_redirects:
+        min_value: 0
+        max_value: 5
+      chunk_size_chars:
+        min_value: 256
+        max_value: 4000
+      max_response_bytes:
+        min_value: 1024
+        max_value: 10485760
