@@ -1,4 +1,4 @@
-name: Docker Compose Config & Control Plane Build
+name: Docker Compose Config & 4-Service Build
 
 on:
   push:
@@ -15,28 +15,37 @@ jobs:
     steps:
       - name: Checkout aegis-control-plane
         uses: actions/checkout@v4
+        with:
+          path: aegis-control-plane
 
-      - name: Prepare sibling build context placeholders for Compose validation
-        run: |
-          mkdir -p ../aegis-action-firewall ../aegis-rag-ingest ../aegis-tenant-vault deploy/keys
-          touch deploy/keys/firewall_context_private.pem \
-                deploy/keys/firewall_context_public.pem \
-                deploy/keys/host_executor_public.pem
+      - name: Checkout sibling aegis-action-firewall
+        uses: actions/checkout@v4
+        with:
+          repository: Christianlamas062/aegis-action-firewall
+          path: aegis-action-firewall
 
-      - name: Validate Docker Compose schema
-        env:
-          AEGIS_CONTROL_PLANE_ADMIN_TOKEN: ci-placeholder-admin-token-000000000000
-          AEGIS_CONSOLE_TOKEN: ci-placeholder-console-token-0000000000
-          AEGIS_S2S_SIGNING_SECRET: ci-placeholder-s2s-secret-000000000000
-          AEGIS_MASTER_KEK: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-        run: |
-          docker compose -f deploy/docker-compose.yml config --quiet
+      - name: Checkout sibling aegis-rag-ingest
+        uses: actions/checkout@v4
+        with:
+          repository: Christianlamas062/aegis-rag-ingest
+          path: aegis-rag-ingest
 
-      - name: Validate control_plane.docker.yaml syntax
-        run: |
-          python3 -m pip install --no-cache-dir pyyaml
-          python3 -c "import yaml; data = yaml.safe_load(open('deploy/control_plane.docker.yaml', encoding='utf-8')); assert 'nodes' in data and len(data['nodes']) == 3"
+      - name: Checkout sibling aegis-tenant-vault
+        uses: actions/checkout@v4
+        with:
+          repository: Christianlamas062/aegis-tenant-vault
+          path: aegis-tenant-vault
 
-      - name: Build aegis-control-plane Docker image
+      - name: Bootstrap ephemeral CI secrets and Ed25519 keys
         run: |
-          docker build -t aegis-control-plane:ci-check .
+          python3 -m pip install --no-cache-dir cryptography pyyaml
+          python3 aegis-control-plane/deploy/bootstrap.py
+
+      - name: Validate Docker Compose schema and Control Plane config
+        run: |
+          docker compose -f aegis-control-plane/deploy/docker-compose.yml config --quiet
+          python3 -c "import yaml; data = yaml.safe_load(open('aegis-control-plane/deploy/control_plane.docker.yaml', encoding='utf-8')); assert 'nodes' in data and len(data['nodes']) == 3"
+
+      - name: Build all 4 Aegis service images via Docker Compose
+        run: |
+          docker compose -f aegis-control-plane/deploy/docker-compose.yml build

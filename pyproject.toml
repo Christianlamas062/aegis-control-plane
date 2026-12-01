@@ -26,10 +26,6 @@ aegis-control-plane = "aegis_control_plane.api:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/aegis_control_plane"]
 
-[tool.hatch.build.targets.wheel.force-include]
-"src/aegis_control_plane/static" = "aegis_control_plane/static"
-"src/aegis_control_plane/templates" = "aegis_control_plane/templates"
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
