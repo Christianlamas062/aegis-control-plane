@@ -27,6 +27,7 @@
     <table>
       <thead>
         <tr>
+          <th>Domain</th>
           <th>Node / Region</th>
           <th>Component</th>
           <th>Stage</th>
@@ -38,6 +39,7 @@
       <tbody>
         {% for s in waterfall.spans %}
         <tr>
+          <td><span class="badge badge-domain">{{ s.display_group }}</span></td>
           <td class="mono">{{ s.node_id }} ({{ s.region }})</td>
           <td class="mono">{{ s.component }}</td>
           <td class="mono">{{ s.stage }}</td>

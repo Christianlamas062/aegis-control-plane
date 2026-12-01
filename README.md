@@ -63,3 +63,23 @@ Cross-runtime causal handoffs (`outbound_request` → `downstream_receipt` → `
 
 - **Strict RFC 8785 Canonicalization (`canonicalize_jcs`):** UTF-16 code-unit lexicographic key ordering, compact `,` / `:` separators, and explicit rejection of `float`, `NaN`, and `Infinity`.
 - **Role-Bound Ed25519 Verification:** Causal SHA-256 digest binding across request, downstream receipt (`downstream_mcp_executor`), and host forensic bundle (`host_vault_broker`), enforcing deterministic `SignerRoleMismatchError` protection against role-swap attacks.
+
+---
+
+## Multi-Domain Architecture & Extensible `aegis_telemetry_v1` Contract
+
+Nodes are organized into four operational domains (`NodeConfig.group`):
+
+| Domain Key (`group`) | Display Name | Typical Modules | Default Policy |
+|---|---|---|---|
+| `security_core` | Zero-Trust Perimeter | `aegis-action-firewall`, `aegis-rag-ingest`, `aegis-tenant-vault` | `required: true` (`OFFLINE` on missing DB) |
+| `ingest_edge` | Ingest & Edge Sensors | `aegis-mail-triage`, `reddit-sentinel` | `required: false` (`STANDBY` when absent) |
+| `swarm_governance` | Swarm Governance | `aegis-swarm-arbitrator` (`generic_v1`) | `required: false` (`STANDBY` when absent) |
+| `meta_lifecycle` | Auto-Crystallizer & Genesis | `aegis-auto-crystallizer`, `aegis-meta-genesis` (`generic_v1`) | `required: false` (`STANDBY` when absent) |
+
+- **Zero-Touch `STANDBY` Guardrail:** Optional nodes (`required: false`) whose SQLite ledger is absent on disk report `STANDBY` without creating 0-byte `.db` files; `required: true` nodes fail closed as `OFFLINE`.
+- **Anti-Spoofing Source Attribution:** Every pulled or pushed span inherits `node_id` and `group` authoritatively from `NodeConfig` (any spoofed `node_id` or `group` keys inside source rows or `payload_json` are stripped and flagged).
+- **Causal Trace Integrity:** `GET /api/v1/traces?group=<domain>` matches any `trace_id` containing at least one span in `<domain>`, while returning the complete multi-domain waterfall intact (e.g., `ingest_edge` → `security_core`).
+- **`generic_v1` SQLite Table/View Contract (`aegis_telemetry_v1`):** Set `source_adapter: generic_v1` in [config/control_plane.suite.example.yaml](config/control_plane.suite.example.yaml) to ingest any module exposing a table or view named `aegis_telemetry_v1`:
+  - **Required columns:** `trace_id`, `span_id`, `event_type`, `verdict`, `timestamp_unix`
+  - **Optional columns:** `parent_span_id`, `attempt_id`, `tenant_id`, `biba_integrity`, `payload_json`, `signature_b64url`, `latency_ms`, `tokens_used`, `tokens_saved`

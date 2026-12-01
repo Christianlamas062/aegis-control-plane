@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="panel">
+  <div class="panel-hdr">
+    <div>
+      <span class="panel-title">Security Domains &amp; Telemetry Nodes</span>
+      <span class="muted mono domain-summary-counters">({{ online_total }} online · {{ standby_total }} standby · {{ offline_total }} offline)</span>
+    </div>
+    <div class="form-row">
+      {% if show_standby %}
+      <a class="btn btn-primary" href="/ui/nodes{% if selected_group %}?group={{ selected_group }}{% endif %}">Hide optional / standby domains</a>
+      {% else %}
+      <a class="btn" href="/ui/nodes?show_standby=true{% if selected_group %}&group={{ selected_group }}{% endif %}">Show optional / standby domains{% if hidden_standby_domains %} ({{ hidden_standby_domains }}){% endif %}</a>
+      {% endif %}
+      {% if principal.role == "ADMIN" %}
+      <button class="btn btn-primary" type="button" data-action="sync-nodes">Sync Nodes Now</button>
+      {% endif %}
+    </div>
+  </div>
+  <div class="domain-tabs">
+    <a class="btn {% if not selected_group %}btn-primary{% endif %}" href="/ui/nodes{% if show_standby %}?show_standby=true{% endif %}">All Active Domains</a>
+    {% for tab in domain_tabs %}
+    <a class="btn {% if selected_group == tab.group %}btn-primary{% endif %}" href="/ui/nodes?group={{ tab.group }}{% if show_standby %}&show_standby=true{% endif %}">
+      {{ tab.display_group }} ({{ tab.online_count }}/{{ tab.total_count }})
+    </a>
+    {% endfor %}
+  </div>
+</div>
+
+{% for sec in domain_sections %}
+<section class="panel">
+  <div class="panel-hdr domain-section-hdr">
+    <div>
+      <span class="panel-title">{{ sec.display_group }}</span>
+      <span class="badge badge-domain">{{ sec.group }}</span>
+    </div>
+    <div class="form-row">
+      <span class="badge badge-ok">{{ sec.online_count }} ONLINE</span>
+      {% if sec.standby_count > 0 %}
+      <span class="badge badge-standby">{{ sec.standby_count }} STANDBY</span>
+      {% endif %}
+      {% if sec.offline_count > 0 %}
+      <span class="badge badge-danger">{{ sec.offline_count }} OFFLINE</span>
+      {% endif %}
+    </div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Node ID</th>
+        <th>Component</th>
+        <th>Description</th>
+        <th>Policy</th>
+        <th>Status</th>
+        <th>WAL / Mode</th>
+        <th>Cursor</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for n in sec.nodes %}
+      <tr>
+        <td class="mono">{{ n.node_id }}</td>
+        <td class="mono">{{ n.component }}</td>
+        <td class="muted">{{ n.description or "-" }}</td>
+        <td>
+          {% if n.required %}
+          <span class="badge badge-domain">required</span>
+          {% else %}
+          <span class="badge badge-standby">optional</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if n.status == "ONLINE" %}
+          <span class="badge badge-ok">ONLINE</span>
+          {% elif n.status == "STANDBY" %}
+          <span class="badge badge-standby">STANDBY</span>
+          {% elif n.status == "DEGRADED" %}
+          <span class="badge badge-warn">DEGRADED</span>
+          {% else %}
+          <span class="badge badge-danger">OFFLINE</span>
+          {% endif %}
+        </td>
+        <td class="mono">{{ n.wal_mode }} ({{ n.mode }})</td>
+        <td class="mono">{{ n.last_source_event_id }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% else %}
+<section class="panel">
+  <div class="panel-body muted">No active domains match the current filter. Enable "Show optional / standby domains" to inspect configured standby modules.</div>
+</section>
+{% endfor %}
+{% endblock %}

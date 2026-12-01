@@ -1,0 +1,96 @@
+# Full 4-Domain Aegis Suite Reference Configuration
+# Copy to `config/control_plane.local.yaml` (gitignored) and run with:
+#   AEGIS_CONTROL_PLANE_CONFIG=config/control_plane.local.yaml aegis-control-plane
+#
+# Optional nodes (`required: false`) enter `STANDBY` cleanly when their SQLite
+# ledger file does not exist yet (zero files created on disk).
+
+state_db_path: ./data/control_plane_state.db
+default_window_hours: 24
+max_window_hours: 720
+cache_ttl_seconds: 2.0
+
+nodes:
+  # --- Domain 1: Zero-Trust Perimeter (`security_core`) ---
+  - node_id: node-firewall-local
+    component: aegis-action-firewall
+    mode: sqlite_ro
+    region: local
+    group: security_core
+    required: true
+    source_adapter: firewall
+    description: Zero-trust SQL/HTTP Z3 policy firewall & HITL approval ledger
+    db_path: ../aegis-action-firewall/data/demo_firewall.db
+
+  - node_id: node-rag-local
+    component: aegis-rag-ingest
+    mode: sqlite_ro
+    region: local
+    group: security_core
+    required: true
+    source_adapter: rag
+    description: Pre-embedding Web-to-RAG sanitization, SSRF guard & Biba downgrade
+    db_path: ../aegis-rag-ingest/data/rag_ingest_ledger.db
+
+  - node_id: node-vault-local
+    component: aegis-tenant-vault
+    mode: sqlite_ro
+    region: local
+    group: security_core
+    required: true
+    source_adapter: vault
+    description: Multi-tenant Ed25519 secret broker, KEK envelope vault & Biba ratchet
+    db_path: ../aegis-tenant-vault/data/tenant_vault_ledger.db
+
+  # --- Domain 2: Ingest & Edge Sensors (`ingest_edge`) ---
+  - node_id: node-mail-local
+    component: aegis-mail-triage
+    mode: sqlite_ro
+    region: local
+    group: ingest_edge
+    required: false
+    source_adapter: auto
+    description: Inbound email quarantine & Z3 triage edge sensor
+    db_path: ../aegis-mail-triage/data/mail_triage.db
+
+  - node_id: node-sentinel-local
+    component: reddit-sentinel
+    mode: sqlite_ro
+    region: local
+    group: ingest_edge
+    required: false
+    source_adapter: auto
+    description: External social feed watcher & ingest edge sensor
+    db_path: ../data/sentinel_state.db
+
+  # --- Domain 3: Swarm Governance (`swarm_governance`) via generic_v1 ---
+  - node_id: node-swarm-arbitrator-local
+    component: aegis-swarm-arbitrator
+    mode: sqlite_ro
+    region: local
+    group: swarm_governance
+    required: false
+    source_adapter: generic_v1
+    description: Multi-agent arbitration, conflict resolution & capability gating (aegis_telemetry_v1)
+    db_path: ../aegis-swarm-arbitrator/data/swarm_arbitrator.db
+
+  # --- Domain 4: Auto-Crystallizer & Genesis (`meta_lifecycle`) via generic_v1 ---
+  - node_id: node-auto-crystallizer-local
+    component: aegis-auto-crystallizer
+    mode: sqlite_ro
+    region: local
+    group: meta_lifecycle
+    required: false
+    source_adapter: generic_v1
+    description: Shadow equivalence verification & workflow crystal promotion (aegis_telemetry_v1)
+    db_path: ../aegis-auto-crystallizer/data/auto_crystallizer.db
+
+  - node_id: node-meta-genesis-local
+    component: aegis-meta-genesis
+    mode: sqlite_ro
+    region: local
+    group: meta_lifecycle
+    required: false
+    source_adapter: generic_v1
+    description: Autonomous capability synthesis & lifecycle governance (aegis_telemetry_v1)
+    db_path: ../aegis-meta-genesis/data/meta_genesis.db

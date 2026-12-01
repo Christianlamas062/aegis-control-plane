@@ -96,21 +96,31 @@ def run_smoke_check(*, env_file: Path, timeout_sec: float = 30.0) -> dict[str, o
     if not isinstance(raw_nodes, list) or not raw_nodes:
         raise RuntimeError("Control Plane reported 0 nodes")
 
-    offline_nodes = [
-        f"{n.get('node_id')}={n.get('status')}"
-        for n in raw_nodes
-        if isinstance(n, dict) and n.get("status") != "ONLINE"
-    ]
-    if offline_nodes:
-        raise RuntimeError(f"Non-ONLINE nodes detected: {', '.join(offline_nodes)}")
+    failing_nodes: list[str] = []
+    online_nodes: list[str] = []
+    standby_nodes: list[str] = []
+    for n in raw_nodes:
+        if not isinstance(n, dict):
+            continue
+        nid = str(n.get("node_id"))
+        st = str(n.get("status") or "OFFLINE")
+        is_req = bool(n.get("required", True))
+        if st == "ONLINE":
+            online_nodes.append(nid)
+        elif st == "STANDBY" and not is_req:
+            standby_nodes.append(nid)
+        else:
+            failing_nodes.append(f"{nid}={st}(required={is_req})")
+
+    if failing_nodes:
+        raise RuntimeError(f"Unhealthy nodes detected: {', '.join(failing_nodes)}")
 
     return {
         "ok": True,
         "healthy_services": sorted(health_results.keys()),
         "synced": bool(sync_body.get("ok", True)),
-        "online_nodes": [
-            str(n.get("node_id")) for n in raw_nodes if isinstance(n, dict)
-        ],
+        "online_nodes": online_nodes,
+        "standby_nodes": standby_nodes,
     }
 
 

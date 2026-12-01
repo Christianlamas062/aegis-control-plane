@@ -10,13 +10,24 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 NODE_ID_PATTERN = r"^[a-z0-9][a-z0-9_-]{1,62}$"
 NODE_ID_RE = re.compile(NODE_ID_PATTERN)
 
-ComponentName = Literal[
-    "aegis-rag-ingest",
-    "aegis-tenant-vault",
-    "aegis-action-firewall",
-    "aegis-mail-triage",
-    "reddit-sentinel",
-]
+NodeGroup = Literal["security_core", "ingest_edge", "swarm_governance", "meta_lifecycle"]
+SourceAdapter = Literal["auto", "firewall", "rag", "vault", "generic_v1"]
+
+DOMAIN_ORDER: tuple[NodeGroup, ...] = (
+    "security_core",
+    "ingest_edge",
+    "swarm_governance",
+    "meta_lifecycle",
+)
+
+DOMAIN_DISPLAY_NAMES: dict[str, str] = {
+    "security_core": "Zero-Trust Perimeter",
+    "ingest_edge": "Ingest & Edge Sensors",
+    "swarm_governance": "Swarm Governance",
+    "meta_lifecycle": "Auto-Crystallizer & Genesis",
+}
+
+ComponentName = str
 
 
 def validate_node_id(value: str) -> str:
@@ -38,8 +49,13 @@ class NodeConfig(BaseModel):
     db_path: str | None = None
     base_url: str | None = None
     reload_endpoint: str | None = None
+    group: NodeGroup = "security_core"
+    display_group: str | None = None
+    description: str = ""
+    required: bool = True
+    source_adapter: SourceAdapter = "auto"
 
-    @field_validator("node_id")
+    @field_validator("node_id", "component")
     @classmethod
     def _val_node_id(cls, v: str) -> str:
         return validate_node_id(v)
@@ -50,6 +66,10 @@ class NodeConfig(BaseModel):
             raise ValueError(f"Node {self.node_id!r} in mode sqlite_ro requires db_path")
         if self.mode == "http_pull" and not self.base_url:
             raise ValueError(f"Node {self.node_id!r} in mode http_pull requires base_url")
+        if not self.display_group or not self.display_group.strip():
+            self.display_group = DOMAIN_DISPLAY_NAMES.get(self.group, self.group)
+        else:
+            self.display_group = self.display_group.strip()
         return self
 
 
@@ -101,7 +121,11 @@ class NodeHealth(BaseModel):
     component: ComponentName
     mode: Literal["sqlite_ro", "http_pull", "http_push"]
     region: str = "local"
-    status: Literal["ONLINE", "DEGRADED", "OFFLINE"]
+    group: NodeGroup = "security_core"
+    display_group: str = "Zero-Trust Perimeter"
+    description: str = ""
+    required: bool = True
+    status: Literal["ONLINE", "STANDBY", "DEGRADED", "OFFLINE"]
     wal_mode: str = "unknown"
     last_source_event_id: int = 0
     last_sync_at: str | None = None
@@ -160,6 +184,7 @@ class MirroredEvent(BaseModel):
     id: int
     node_id: str
     region: str
+    group: NodeGroup = "security_core"
     source_event_id: int
     trace_id: str
     tenant_id: str
@@ -198,6 +223,8 @@ class TraceSpan(BaseModel):
 
     node_id: str
     region: str
+    group: NodeGroup = "security_core"
+    display_group: str = "Zero-Trust Perimeter"
     component: str
     stage: str
     latency_ms: float

@@ -2,13 +2,20 @@
 {% block content %}
 <section class="panel">
   <div class="panel-hdr">
-    <span class="panel-title">Multi-Node Traces (Window {{ window_hours }}h)</span>
+    <span class="panel-title">Multi-Node Traces (Window {% if window_hours == 0 %}All Time{% else %}{{ window_hours }}h{% endif %})</span>
+    <div class="form-row">
+      <a class="btn {% if not selected_group %}btn-primary{% endif %}" href="/ui/traces?window_hours={{ window_hours }}">All Domains</a>
+      {% for opt in domain_options %}
+      <a class="btn {% if selected_group == opt.group %}btn-primary{% endif %}" href="/ui/traces?window_hours={{ window_hours }}&group={{ opt.group }}">{{ opt.display_group }}</a>
+      {% endfor %}
+    </div>
   </div>
   <table>
     <thead>
       <tr>
         <th>Trace ID</th>
         <th>Tenant</th>
+        <th>Domains</th>
         <th>Spans</th>
         <th>Nodes</th>
         <th>Latency</th>
@@ -21,6 +28,11 @@
       <tr>
         <td class="mono">{{ t.trace_id }}</td>
         <td class="mono">{{ t.tenant_id }}</td>
+        <td>
+          {% for g in t.display_groups %}
+          <span class="badge badge-domain">{{ g }}</span>
+          {% endfor %}
+        </td>
         <td class="mono">{{ t.span_count }}</td>
         <td class="mono">{{ t.nodes|join(", ") }}</td>
         <td class="mono">{{ t.total_latency_ms }} ms</td>
@@ -36,7 +48,7 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="7" class="muted">No traces available.</td></tr>
+      <tr><td colspan="8" class="muted">No traces available.</td></tr>
       {% endfor %}
     </tbody>
   </table>

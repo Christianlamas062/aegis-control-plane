@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import math
+from pathlib import Path
 import threading
 import time
 from typing import Any
@@ -14,6 +15,8 @@ import uuid
 from aegis_control_plane.alerts import AlertSinkPort, InMemoryAlertSink, evaluate_and_dispatch_alerts
 from aegis_control_plane.mirror_store import MirrorStorePort, utc_now_iso
 from aegis_control_plane.models import (
+    DOMAIN_DISPLAY_NAMES,
+    DOMAIN_ORDER,
     ControlPlaneConfig,
     ForensicBundle,
     GlobalKPIs,
@@ -114,7 +117,7 @@ class ControlPlaneAggregator:
             health = src.health_check()
             cursor_before = self.mirror_store.get_cursor(node.node_id)
 
-            if health.status == "OFFLINE":
+            if health.status in {"OFFLINE", "STANDBY"}:
                 self.mirror_store.update_cursor(
                     node,
                     last_source_event_id=cursor_before,
@@ -122,13 +125,18 @@ class ControlPlaneAggregator:
                     wal_mode=health.wal_mode,
                     last_error=health.last_error,
                 )
-                node_results.append({"node_id": node.node_id, "status": "OFFLINE", "new_events": 0})
+                node_results.append(
+                    {"node_id": node.node_id, "status": health.status, "new_events": 0}
+                )
                 continue
 
             try:
                 batch = src.pull_telemetry_since(cursor_before, limit=1000)
                 inserted = self.mirror_store.upsert_telemetry_events(
-                    node.node_id, node.region, batch.events
+                    node.node_id,
+                    node.region,
+                    batch.events,
+                    node_group=node.group,
                 )
                 new_cursor = max(cursor_before, batch.max_source_event_id)
                 for wm in src.fetch_taint_watermarks():
@@ -198,7 +206,10 @@ class ControlPlaneAggregator:
             )
 
         inserted = self.mirror_store.upsert_telemetry_events(
-            node_cfg.node_id, batch.region or node_cfg.region, batch.events
+            node_cfg.node_id,
+            batch.region or node_cfg.region,
+            batch.events,
+            node_group=node_cfg.group,
         )
         max_eid = max([ev.source_event_id for ev in batch.events], default=0)
         cursor_before = self.mirror_store.get_cursor(node_cfg.node_id)
@@ -233,25 +244,142 @@ class ControlPlaneAggregator:
             "alerts_triggered": len(alerts),
         }
 
-    def list_node_health(self) -> list[NodeHealth]:
-        """Combine persisted cursor metadata with registered topology nodes."""
+    def _resolve_event_group(self, ev: Any) -> str:
+        node = self.nodes_by_id.get(ev.node_id)
+        if node is not None:
+            return node.group
+        return getattr(ev, "group", "security_core")
+
+    def list_node_health(
+        self,
+        *,
+        group: str | None = None,
+        include_standby: bool = True,
+    ) -> list[NodeHealth]:
+        """Combine persisted cursor metadata with authoritative domain fields from topology."""
         cursor_map = {c.node_id: c for c in self.mirror_store.list_cursors()}
         out: list[NodeHealth] = []
         for node in self.config.nodes:
+            if group and node.group != group:
+                continue
+            display_group = node.display_group or DOMAIN_DISPLAY_NAMES.get(node.group, node.group)
             if node.node_id in cursor_map:
-                out.append(cursor_map[node.node_id])
-            else:
-                out.append(
-                    NodeHealth(
-                        node_id=node.node_id,
-                        component=node.component,
-                        mode=node.mode,
-                        region=node.region,
-                        status="OFFLINE" if node.mode != "http_push" else "ONLINE",
-                        wal_mode="push" if node.mode == "http_push" else "pending_sync",
-                    )
+                cur = cursor_map[node.node_id]
+                eff_status = cur.status
+                eff_wal = cur.wal_mode
+                eff_err = cur.last_error
+                if (
+                    eff_status == "OFFLINE"
+                    and not node.required
+                    and eff_wal in {"missing", "standby", "pending_sync"}
+                ):
+                    eff_status = "STANDBY"
+                    eff_wal = "standby"
+                    eff_err = None
+                entry = NodeHealth(
+                    node_id=node.node_id,
+                    component=node.component,
+                    mode=node.mode,
+                    region=node.region,
+                    group=node.group,
+                    display_group=display_group,
+                    description=node.description,
+                    required=node.required,
+                    status=eff_status,
+                    wal_mode=eff_wal,
+                    last_source_event_id=cur.last_source_event_id,
+                    last_sync_at=cur.last_sync_at,
+                    last_error=eff_err,
                 )
+            else:
+                if node.mode == "http_push":
+                    init_status = "ONLINE"
+                    init_wal = "push"
+                elif (
+                    node.mode == "sqlite_ro"
+                    and not node.required
+                    and node.db_path
+                    and not Path(node.db_path).is_file()
+                ):
+                    init_status = "STANDBY"
+                    init_wal = "standby"
+                else:
+                    init_status = "OFFLINE"
+                    init_wal = "pending_sync"
+                entry = NodeHealth(
+                    node_id=node.node_id,
+                    component=node.component,
+                    mode=node.mode,
+                    region=node.region,
+                    group=node.group,
+                    display_group=display_group,
+                    description=node.description,
+                    required=node.required,
+                    status=init_status,  # type: ignore[arg-type]
+                    wal_mode=init_wal,
+                )
+            if not include_standby and entry.status == "STANDBY":
+                continue
+            out.append(entry)
         return out
+
+    def group_nodes_by_domain(
+        self,
+        nodes: list[NodeHealth] | None = None,
+        *,
+        show_standby: bool = False,
+        selected_group: str | None = None,
+    ) -> dict[str, Any]:
+        """Group nodes by domain while hiding standby-only domains cleanly by default."""
+        all_nodes = self.list_node_health() if nodes is None else list(nodes)
+        buckets: dict[str, list[NodeHealth]] = {d: [] for d in DOMAIN_ORDER}
+        for n in all_nodes:
+            buckets.setdefault(n.group, []).append(n)
+
+        domain_sections: list[dict[str, Any]] = []
+        hidden_standby_domains = 0
+        for domain_key in DOMAIN_ORDER:
+            domain_nodes = buckets.get(domain_key, [])
+            if not domain_nodes:
+                continue
+            if selected_group and domain_key != selected_group:
+                continue
+            standby_only = all(n.status == "STANDBY" for n in domain_nodes)
+            if standby_only and not show_standby and not selected_group:
+                hidden_standby_domains += 1
+                continue
+            domain_sections.append(
+                {
+                    "group": domain_key,
+                    "display_group": DOMAIN_DISPLAY_NAMES.get(domain_key, domain_key),
+                    "nodes": [n.model_dump(mode="json") for n in domain_nodes],
+                    "online_count": sum(1 for n in domain_nodes if n.status == "ONLINE"),
+                    "standby_count": sum(1 for n in domain_nodes if n.status == "STANDBY"),
+                    "offline_count": sum(
+                        1 for n in domain_nodes if n.status in {"OFFLINE", "DEGRADED"}
+                    ),
+                    "total_count": len(domain_nodes),
+                    "standby_only": standby_only,
+                }
+            )
+
+        domain_tabs = [
+            {
+                "group": d,
+                "display_group": DOMAIN_DISPLAY_NAMES.get(d, d),
+                "total_count": len(buckets.get(d, [])),
+                "online_count": sum(1 for n in buckets.get(d, []) if n.status == "ONLINE"),
+                "standby_count": sum(1 for n in buckets.get(d, []) if n.status == "STANDBY"),
+            }
+            for d in DOMAIN_ORDER
+            if buckets.get(d)
+        ]
+
+        return {
+            "sections": domain_sections,
+            "tabs": domain_tabs,
+            "hidden_standby_domains": hidden_standby_domains,
+        }
 
     def get_dashboard_snapshot(
         self,
@@ -315,9 +443,10 @@ class ControlPlaneAggregator:
         window_hours: int = 24,
         tenant_id: str | None = None,
         status: str | None = None,
+        group: str | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        """Group recent mirrored telemetry into trace summaries preserving tenant isolation."""
+        """Group recent mirrored telemetry into full cross-domain trace summaries."""
         events = self.mirror_store.query_events(
             window_hours=window_hours,
             tenant_id=tenant_id,
@@ -331,6 +460,9 @@ class ControlPlaneAggregator:
         summaries: list[dict[str, Any]] = []
         for trace_id, evs in grouped.items():
             evs_sorted = sorted(evs, key=lambda item: (item.created_at, item.id))
+            trace_groups = sorted({self._resolve_event_group(e) for e in evs_sorted})
+            if group and group not in trace_groups:
+                continue
             wm = self.mirror_store.get_trace_watermark(trace_id)
             summaries.append(
                 {
@@ -338,6 +470,10 @@ class ControlPlaneAggregator:
                     "tenant_id": evs_sorted[0].tenant_id,
                     "nodes": sorted({e.node_id for e in evs_sorted}),
                     "regions": sorted({e.region for e in evs_sorted}),
+                    "groups": trace_groups,
+                    "display_groups": [
+                        DOMAIN_DISPLAY_NAMES.get(g, g) for g in trace_groups
+                    ],
                     "span_count": len(evs_sorted),
                     "total_latency_ms": round(sum(e.latency_ms for e in evs_sorted), 2),
                     "tokens_saved": sum(e.tokens_saved for e in evs_sorted),
@@ -379,6 +515,10 @@ class ControlPlaneAggregator:
             TraceSpan(
                 node_id=ev.node_id,
                 region=ev.region,
+                group=self._resolve_event_group(ev),  # type: ignore[arg-type]
+                display_group=DOMAIN_DISPLAY_NAMES.get(
+                    self._resolve_event_group(ev), self._resolve_event_group(ev)
+                ),
                 component=ev.component,
                 stage=ev.stage,
                 latency_ms=ev.latency_ms,

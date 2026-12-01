@@ -79,10 +79,18 @@
 
   function kpiPartialUrl() {
     const wh = resolveWindowHours();
-    if (wh !== null && wh !== "") {
-      return "/ui/partials/kpi-cards?window_hours=" + encodeURIComponent(wh);
-    }
     const kpiWrap = document.getElementById("kpiCardsContainer");
+    const params = new URLSearchParams(window.location.search);
+    const showStandby =
+      params.get("show_standby") ||
+      (kpiWrap ? kpiWrap.getAttribute("data-show-standby") : null);
+    if (wh !== null && wh !== "") {
+      let url = "/ui/partials/kpi-cards?window_hours=" + encodeURIComponent(wh);
+      if (showStandby === "true") {
+        url += "&show_standby=true";
+      }
+      return url;
+    }
     const pollUrl = kpiWrap ? kpiWrap.getAttribute("data-poll-url") : null;
     return pollUrl || "/ui/partials/kpi-cards";
   }

@@ -16,7 +16,7 @@
   </div>
 </div>
 
-<div id="kpiCardsContainer" data-window-hours="{{ window_hours }}" data-poll-url="/ui/partials/kpi-cards?window_hours={{ window_hours }}">
+<div id="kpiCardsContainer" data-window-hours="{{ window_hours }}" data-show-standby="{{ 'true' if show_standby else 'false' }}" data-poll-url="/ui/partials/kpi-cards?window_hours={{ window_hours }}{% if show_standby %}&show_standby=true{% endif %}">
   {% include "partials/kpi_cards.html" %}
 </div>
 

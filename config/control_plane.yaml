@@ -8,30 +8,50 @@ nodes:
     component: aegis-rag-ingest
     mode: sqlite_ro
     region: local
+    group: security_core
+    required: true
+    source_adapter: rag
+    description: Pre-embedding Web-to-RAG sanitization, SSRF guard & Biba downgrade
     db_path: C:/Users/Usuario/Desktop/proyectos/aegis-rag-ingest/data/rag_ingest_ledger.db
 
   - node_id: node-vault-local
     component: aegis-tenant-vault
     mode: sqlite_ro
     region: local
+    group: security_core
+    required: true
+    source_adapter: vault
+    description: Multi-tenant Ed25519 secret broker, KEK envelope vault & Biba ratchet
     db_path: C:/Users/Usuario/Desktop/proyectos/aegis-tenant-vault/data/tenant_vault_ledger.db
 
   - node_id: node-firewall-local
     component: aegis-action-firewall
     mode: sqlite_ro
     region: local
+    group: security_core
+    required: true
+    source_adapter: firewall
+    description: Zero-trust SQL/HTTP Z3 policy firewall & HITL approval ledger
     db_path: C:/Users/Usuario/Desktop/proyectos/aegis-action-firewall/data/demo_firewall.db
 
   - node_id: node-mail-local
     component: aegis-mail-triage
     mode: sqlite_ro
     region: local
+    group: ingest_edge
+    required: false
+    source_adapter: auto
+    description: Optional inbound email quarantine & Z3 triage edge sensor
     db_path: C:/Users/Usuario/Desktop/proyectos/aegis-mail-triage/data/mail_triage.db
 
   - node_id: node-sentinel-local
     component: reddit-sentinel
     mode: sqlite_ro
     region: local
+    group: ingest_edge
+    required: false
+    source_adapter: auto
+    description: Optional external social feed watcher & ingest edge sensor
     db_path: C:/Users/Usuario/Desktop/proyectos/data/sentinel_state.db
 
 editable_policies:

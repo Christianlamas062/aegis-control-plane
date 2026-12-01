@@ -28,7 +28,21 @@
 
 <section class="panel">
   <div class="panel-hdr">
-    <span class="panel-title">Node Health &amp; Sync Cursors</span>
+    <span class="panel-title">Node Health &amp; Domain Posture</span>
+    <div class="form-row">
+      {% if show_standby %}
+      <a class="btn btn-primary" href="/ui?window_hours={{ window_hours | default(24) }}">Hide standby-only domains</a>
+      {% elif hidden_standby_domains %}
+      <a class="btn" href="/ui?window_hours={{ window_hours | default(24) }}&show_standby=true">Show optional / standby domains ({{ hidden_standby_domains }})</a>
+      {% else %}
+      <a class="btn" href="/ui/nodes">Manage Domains</a>
+      {% endif %}
+    </div>
+  </div>
+  {% for sec in domain_sections %}
+  <div class="domain-subhdr">
+    <span class="panel-title">{{ sec.display_group }}</span>
+    <span class="badge badge-domain">{{ sec.group }}</span>
   </div>
   <table>
     <thead>
@@ -43,7 +57,7 @@
       </tr>
     </thead>
     <tbody>
-      {% for n in nodes %}
+      {% for n in sec.nodes %}
       <tr>
         <td class="mono">{{ n.node_id }}</td>
         <td class="mono">{{ n.component }}</td>
@@ -52,6 +66,8 @@
         <td>
           {% if n.status == "ONLINE" %}
           <span class="badge badge-ok">ONLINE</span>
+          {% elif n.status == "STANDBY" %}
+          <span class="badge badge-standby">STANDBY</span>
           {% elif n.status == "DEGRADED" %}
           <span class="badge badge-warn">DEGRADED</span>
           {% else %}
@@ -64,4 +80,5 @@
       {% endfor %}
     </tbody>
   </table>
+  {% endfor %}
 </section>

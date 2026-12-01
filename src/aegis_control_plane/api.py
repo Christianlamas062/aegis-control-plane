@@ -26,8 +26,11 @@ from aegis_control_plane.auth import (
 from aegis_control_plane.config import load_control_plane_config, load_runtime_secrets
 from aegis_control_plane.mirror_store import SqliteMirrorStore
 from aegis_control_plane.models import (
+    DOMAIN_DISPLAY_NAMES,
+    DOMAIN_ORDER,
     HitlDecisionRequest,
     KillSwitchRequest,
+    NodeGroup,
     PolicyUpdateRequest,
     TelemetryBatchIngestRequest,
 )
@@ -217,8 +220,12 @@ def create_app(
         return {"ok": True, "principal_role": principal.role, **snap}
 
     @app.get("/api/v1/nodes")
-    def api_nodes(principal: Principal = Depends(require_api_principal)) -> dict[str, Any]:
-        nodes = active_agg.list_node_health()
+    def api_nodes(
+        group: NodeGroup | None = Query(default=None),
+        include_standby: bool = Query(default=True),
+        principal: Principal = Depends(require_api_principal),
+    ) -> dict[str, Any]:
+        nodes = active_agg.list_node_health(group=group, include_standby=include_standby)
         return {"ok": True, "nodes": [n.model_dump(mode="json") for n in nodes]}
 
     @app.get("/api/v1/traces")
@@ -226,12 +233,17 @@ def create_app(
         window_hours: int = Query(default=24, ge=0, le=720),
         tenant_id: str | None = Query(default=None),
         status_filter: str | None = Query(default=None, alias="status"),
+        group: NodeGroup | None = Query(default=None),
         limit: int = Query(default=50, ge=1, le=500),
         principal: Principal = Depends(require_api_principal),
     ) -> dict[str, Any]:
         scoped = _resolve_scoped_tenant(principal, tenant_id)
         traces = active_agg.list_traces(
-            window_hours=window_hours, tenant_id=scoped, status=status_filter, limit=limit
+            window_hours=window_hours,
+            tenant_id=scoped,
+            status=status_filter,
+            group=group,
+            limit=limit,
         )
         return {"ok": True, "traces": traces}
 
@@ -381,6 +393,7 @@ def create_app(
     def ui_dashboard(
         request: Request,
         window_hours: int = Query(default=24, ge=0, le=720),
+        show_standby: bool = Query(default=False),
     ) -> Response:
         principal = try_ui_principal(request)
         if principal is None:
@@ -388,6 +401,7 @@ def create_app(
         snap = active_agg.get_dashboard_snapshot(
             window_hours=window_hours, tenant_id=principal.tenant_scope
         )
+        grouped_domains = active_agg.group_nodes_by_domain(show_standby=show_standby)
         traces = active_agg.list_traces(
             window_hours=window_hours, tenant_id=principal.tenant_scope, limit=15
         )
@@ -398,8 +412,11 @@ def create_app(
                 "principal": principal,
                 "active_nav": "dashboard",
                 "window_hours": window_hours,
+                "show_standby": show_standby,
                 "kpis": snap["kpis"],
                 "nodes": snap["nodes"],
+                "domain_sections": grouped_domains["sections"],
+                "hidden_standby_domains": grouped_domains["hidden_standby_domains"],
                 "alerts": snap["alerts"],
                 "wal_mode": snap["wal_mode"],
                 "traces": traces,
@@ -411,6 +428,7 @@ def create_app(
     def ui_partial_kpi_cards(
         request: Request,
         window_hours: int = Query(default=24, ge=0, le=720),
+        show_standby: bool = Query(default=False),
     ) -> Response:
         principal = try_ui_principal(request)
         if principal is None:
@@ -418,10 +436,49 @@ def create_app(
         snap = active_agg.get_dashboard_snapshot(
             window_hours=window_hours, tenant_id=principal.tenant_scope
         )
+        grouped_domains = active_agg.group_nodes_by_domain(show_standby=show_standby)
         return templates.TemplateResponse(
             request,
             "partials/kpi_cards.html",
-            {"kpis": snap["kpis"], "nodes": snap["nodes"], "wal_mode": snap["wal_mode"]},
+            {
+                "kpis": snap["kpis"],
+                "nodes": snap["nodes"],
+                "domain_sections": grouped_domains["sections"],
+                "hidden_standby_domains": grouped_domains["hidden_standby_domains"],
+                "show_standby": show_standby,
+                "window_hours": window_hours,
+                "wal_mode": snap["wal_mode"],
+            },
+        )
+
+    @app.get("/ui/nodes", response_class=HTMLResponse)
+    def ui_nodes(
+        request: Request,
+        group: NodeGroup | None = Query(default=None),
+        show_standby: bool = Query(default=False),
+    ) -> Response:
+        principal = try_ui_principal(request)
+        if principal is None:
+            return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+        all_nodes = active_agg.list_node_health()
+        grouped = active_agg.group_nodes_by_domain(
+            all_nodes, show_standby=show_standby, selected_group=group
+        )
+        return templates.TemplateResponse(
+            request,
+            "nodes.html",
+            {
+                "principal": principal,
+                "active_nav": "nodes",
+                "selected_group": group,
+                "show_standby": show_standby,
+                "domain_sections": grouped["sections"],
+                "domain_tabs": grouped["tabs"],
+                "hidden_standby_domains": grouped["hidden_standby_domains"],
+                "online_total": sum(1 for n in all_nodes if n.status == "ONLINE"),
+                "standby_total": sum(1 for n in all_nodes if n.status == "STANDBY"),
+                "offline_total": sum(1 for n in all_nodes if n.status in {"OFFLINE", "DEGRADED"}),
+            },
         )
 
     @app.get("/ui/traces", response_class=HTMLResponse)
@@ -429,12 +486,16 @@ def create_app(
         request: Request,
         window_hours: int = Query(default=24, ge=0, le=720),
         trace_id: str | None = Query(default=None),
+        group: NodeGroup | None = Query(default=None),
     ) -> Response:
         principal = try_ui_principal(request)
         if principal is None:
             return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
         traces = active_agg.list_traces(
-            window_hours=window_hours, tenant_id=principal.tenant_scope, limit=50
+            window_hours=window_hours,
+            tenant_id=principal.tenant_scope,
+            group=group,
+            limit=50,
         )
         selected_wf = None
         if trace_id:
@@ -448,6 +509,9 @@ def create_app(
             selected_wf = active_agg.get_trace_waterfall(
                 traces[0]["trace_id"], tenant_scope=principal.tenant_scope
             )
+        domain_options = [
+            {"group": d, "display_group": DOMAIN_DISPLAY_NAMES[d]} for d in DOMAIN_ORDER
+        ]
         return templates.TemplateResponse(
             request,
             "traces.html",
@@ -455,6 +519,8 @@ def create_app(
                 "principal": principal,
                 "active_nav": "traces",
                 "window_hours": window_hours,
+                "selected_group": group,
+                "domain_options": domain_options,
                 "traces": traces,
                 "waterfall": selected_wf,
             },

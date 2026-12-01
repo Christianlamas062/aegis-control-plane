@@ -10,6 +10,7 @@ import sqlite3
 from typing import Any, Iterator
 
 from aegis_control_plane.models import (
+    DOMAIN_DISPLAY_NAMES,
     NodeConfig,
     NodeHealth,
     SourceTelemetryBatch,
@@ -72,21 +73,64 @@ class SqliteRoSource:
     def _table_names(conn: sqlite3.Connection) -> set[str]:
         return {
             str(r[0])
-            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
+            ).fetchall()
         }
 
     @staticmethod
     def _table_cols(conn: sqlite3.Connection, table: str) -> set[str]:
         return {str(r[1]) for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
 
+    def _display_group(self) -> str:
+        return self.node.display_group or DOMAIN_DISPLAY_NAMES.get(
+            self.node.group, self.node.group
+        )
+
+    def _sanitize_event_metadata(self, raw_meta: Any) -> dict[str, Any]:
+        """Strip spoofed attribution keys and pin authoritative `node_id` and `group`."""
+        meta: dict[str, Any] = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+        spoofed = False
+        for key in ("node_id", "group", "node_group", "source_node_id", "source_group"):
+            if key in meta:
+                val = str(meta.pop(key) or "").strip()
+                if key in {"node_id", "source_node_id"} and val and val != self.node.node_id:
+                    spoofed = True
+                if key in {"group", "node_group", "source_group"} and val and val != self.node.group:
+                    spoofed = True
+        if spoofed:
+            meta["spoofed_attribution_stripped"] = True
+        meta["source_node_id"] = self.node.node_id
+        meta["source_group"] = self.node.group
+        return meta
+
     def health_check(self) -> NodeHealth:
         """Probe SQLite ledger readability and WAL mode without creating or modifying files."""
+        display_group = self._display_group()
         if not self.db_path.is_file():
+            if not self.node.required:
+                return NodeHealth(
+                    node_id=self.node.node_id,
+                    component=self.node.component,
+                    mode=self.node.mode,
+                    region=self.node.region,
+                    group=self.node.group,
+                    display_group=display_group,
+                    description=self.node.description,
+                    required=False,
+                    status="STANDBY",
+                    wal_mode="standby",
+                    last_error=None,
+                )
             return NodeHealth(
                 node_id=self.node.node_id,
                 component=self.node.component,
                 mode=self.node.mode,
                 region=self.node.region,
+                group=self.node.group,
+                display_group=display_group,
+                description=self.node.description,
+                required=True,
                 status="OFFLINE",
                 wal_mode="missing",
                 last_error="Ledger database file not found",
@@ -100,6 +144,10 @@ class SqliteRoSource:
                 component=self.node.component,
                 mode=self.node.mode,
                 region=self.node.region,
+                group=self.node.group,
+                display_group=display_group,
+                description=self.node.description,
+                required=self.node.required,
                 status="ONLINE",
                 wal_mode=wal_mode,
             )
@@ -109,10 +157,94 @@ class SqliteRoSource:
                 component=self.node.component,
                 mode=self.node.mode,
                 region=self.node.region,
+                group=self.node.group,
+                display_group=display_group,
+                description=self.node.description,
+                required=self.node.required,
                 status="DEGRADED",
                 wal_mode="error",
                 last_error=str(exc)[:200],
             )
+
+    def _pull_generic_v1(
+        self, conn: sqlite3.Connection, since_event_id: int, safe_limit: int
+    ) -> tuple[list[SourceTelemetryEvent], int]:
+        """Read standard `aegis_telemetry_v1` table or view with anti-spoofing source binding."""
+        cols = self._table_cols(conn, "aegis_telemetry_v1")
+        required_cols = {"trace_id", "span_id", "event_type", "verdict", "timestamp_unix"}
+        if not required_cols.issubset(cols):
+            return [], since_event_id
+
+        use_rowid = True
+        try:
+            rows = conn.execute(
+                "SELECT rowid AS _aegis_eid, * FROM aegis_telemetry_v1 WHERE rowid > ? ORDER BY rowid ASC LIMIT ?",
+                (since_event_id, safe_limit),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            use_rowid = False
+            rows = conn.execute(
+                "SELECT * FROM aegis_telemetry_v1 ORDER BY timestamp_unix ASC LIMIT ? OFFSET ?",
+                (safe_limit, max(0, int(since_event_id))),
+            ).fetchall()
+
+        events: list[SourceTelemetryEvent] = []
+        max_id = int(since_event_id)
+        for offset_idx, r in enumerate(rows, start=1):
+            eid = int(r["_aegis_eid"]) if use_rowid else (int(since_event_id) + offset_idx)
+            raw_payload = (
+                json.loads(str(r["payload_json"] or "{}"))
+                if "payload_json" in cols and r["payload_json"]
+                else {}
+            )
+            row_keys = set(cols)
+            meta = self._sanitize_event_metadata(raw_payload)
+            meta["span_id"] = str(r["span_id"])
+            if "node_id" in row_keys and r["node_id"] and str(r["node_id"]) != self.node.node_id:
+                meta["spoofed_attribution_stripped"] = True
+            if "group" in row_keys and r["group"] and str(r["group"]) != self.node.group:
+                meta["spoofed_attribution_stripped"] = True
+            for opt_key in ("parent_span_id", "attempt_id", "biba_integrity", "signature_b64url"):
+                if opt_key in row_keys and r[opt_key] is not None:
+                    meta[opt_key] = r[opt_key]
+
+            lat_ms = (
+                float(r["latency_ms"] or 0.0)
+                if "latency_ms" in row_keys and r["latency_ms"] is not None
+                else 0.0
+            )
+            tok_used = (
+                int(r["tokens_used"] or 0)
+                if "tokens_used" in row_keys and r["tokens_used"] is not None
+                else 0
+            )
+            tok_saved = (
+                int(r["tokens_saved"] or 0)
+                if "tokens_saved" in row_keys and r["tokens_saved"] is not None
+                else 0
+            )
+            tenant_val = (
+                str(r["tenant_id"]).strip()
+                if "tenant_id" in row_keys and r["tenant_id"]
+                else "default"
+            )
+            events.append(
+                SourceTelemetryEvent(
+                    source_event_id=eid,
+                    trace_id=str(r["trace_id"]),
+                    tenant_id=tenant_val or "default",
+                    component=self.node.component,
+                    stage=str(r["event_type"]),
+                    latency_ms=max(0.0, lat_ms),
+                    tokens_used=max(0, tok_used),
+                    tokens_saved=max(0, tok_saved),
+                    status=str(r["verdict"]),
+                    metadata=meta,
+                    created_at=_norm_ts(r["timestamp_unix"]),
+                )
+            )
+            max_id = max(max_id, eid)
+        return events, max_id
 
     def pull_telemetry_since(
         self, since_event_id: int, limit: int = 500
@@ -124,12 +256,16 @@ class SqliteRoSource:
         safe_limit = max(1, min(int(limit), 2000))
         events: list[SourceTelemetryEvent] = []
         max_id = int(since_event_id)
+        adapter = self.node.source_adapter
 
         try:
             with self._open_ro() as conn:
                 tables = self._table_names(conn)
 
-                if "telemetry_events" in tables:
+                if adapter == "generic_v1":
+                    if "aegis_telemetry_v1" in tables:
+                        events, max_id = self._pull_generic_v1(conn, since_event_id, safe_limit)
+                elif adapter in {"rag", "vault"} and "telemetry_events" in tables:
                     cols = self._table_cols(conn, "telemetry_events")
                     rows = conn.execute(
                         "SELECT * FROM telemetry_events WHERE event_id > ? ORDER BY event_id ASC LIMIT ?",
@@ -137,7 +273,67 @@ class SqliteRoSource:
                     ).fetchall()
                     for r in rows:
                         eid = int(r["event_id"])
-                        meta = json.loads(str(r["metadata_json"] or "{}")) if "metadata_json" in cols else {}
+                        raw_meta = json.loads(str(r["metadata_json"] or "{}")) if "metadata_json" in cols else {}
+                        events.append(
+                            SourceTelemetryEvent(
+                                source_event_id=eid,
+                                trace_id=str(r["trace_id"]),
+                                tenant_id=str(r["tenant_id"]),
+                                component=self.node.component,
+                                stage=str(r["stage"]) if "stage" in cols else "event",
+                                latency_ms=float(r["latency_ms"] or 0.0),
+                                tokens_used=int(r["tokens_used"] or 0),
+                                tokens_saved=int(r["tokens_saved"] or 0) if "tokens_saved" in cols else 0,
+                                status=str(r["status"]),
+                                metadata=self._sanitize_event_metadata(raw_meta),
+                                created_at=_norm_ts(r["created_at"]),
+                            )
+                        )
+                        max_id = max(max_id, eid)
+                elif adapter == "firewall" and "aegis_audit_events" in tables:
+                    rows = conn.execute(
+                        "SELECT * FROM aegis_audit_events WHERE seq_no > ? ORDER BY seq_no ASC LIMIT ?",
+                        (since_event_id, safe_limit),
+                    ).fetchall()
+                    for r in rows:
+                        seq_no = int(r["seq_no"])
+                        payload = json.loads(str(r["sanitized_payload_json"] or "{}"))
+                        reasons = json.loads(str(r["z3_reason_codes_json"] or "[]"))
+                        trace_id = str(payload.get("trace_id") or r["session_id"])
+                        tenant_id = str(payload.get("tenant_id") or "default")
+                        events.append(
+                            SourceTelemetryEvent(
+                                source_event_id=seq_no,
+                                trace_id=trace_id,
+                                tenant_id=tenant_id,
+                                component=str(r["source_product"] or self.node.component),
+                                stage=f"{r['action_domain']}:{r['resource_target']}",
+                                latency_ms=float(r["solver_latency_ms"] or 0.0),
+                                tokens_used=0,
+                                tokens_saved=0,
+                                status=str(r["z3_verdict"]),
+                                metadata=self._sanitize_event_metadata(
+                                    {
+                                        "session_id": str(r["session_id"]),
+                                        "tainted_input": bool(r["tainted_input"]),
+                                        "reason_codes": reasons,
+                                    }
+                                ),
+                                created_at=_norm_ts(r["created_at_ms"]),
+                            )
+                        )
+                        max_id = max(max_id, seq_no)
+                elif "aegis_telemetry_v1" in tables:
+                    events, max_id = self._pull_generic_v1(conn, since_event_id, safe_limit)
+                elif "telemetry_events" in tables:
+                    cols = self._table_cols(conn, "telemetry_events")
+                    rows = conn.execute(
+                        "SELECT * FROM telemetry_events WHERE event_id > ? ORDER BY event_id ASC LIMIT ?",
+                        (since_event_id, safe_limit),
+                    ).fetchall()
+                    for r in rows:
+                        eid = int(r["event_id"])
+                        raw_meta = json.loads(str(r["metadata_json"] or "{}")) if "metadata_json" in cols else {}
                         events.append(
                             SourceTelemetryEvent(
                                 source_event_id=eid,
@@ -149,7 +345,7 @@ class SqliteRoSource:
                                 tokens_used=int(r["tokens_used"] or 0),
                                 tokens_saved=int(r["tokens_saved"] or 0) if "tokens_saved" in cols else 0,
                                 status=str(r["status"]),
-                                metadata=meta if isinstance(meta, dict) else {},
+                                metadata=self._sanitize_event_metadata(raw_meta),
                                 created_at=_norm_ts(r["created_at"]),
                             )
                         )
@@ -177,11 +373,13 @@ class SqliteRoSource:
                                 tokens_used=0,
                                 tokens_saved=0,
                                 status=str(r["z3_verdict"]),
-                                metadata={
-                                    "session_id": str(r["session_id"]),
-                                    "tainted_input": bool(r["tainted_input"]),
-                                    "reason_codes": reasons,
-                                },
+                                metadata=self._sanitize_event_metadata(
+                                    {
+                                        "session_id": str(r["session_id"]),
+                                        "tainted_input": bool(r["tainted_input"]),
+                                        "reason_codes": reasons,
+                                    }
+                                ),
                                 created_at=_norm_ts(r["created_at_ms"]),
                             )
                         )
@@ -207,7 +405,7 @@ class SqliteRoSource:
                                 tokens_used=0,
                                 tokens_saved=0,
                                 status=str(first_v.get("decision", "COMMIT")),
-                                metadata={"proposal_id": first_v.get("proposal_id")},
+                                metadata=self._sanitize_event_metadata({"proposal_id": first_v.get("proposal_id")}),
                                 created_at=_norm_ts(r["created_at"]),
                             )
                         )
@@ -251,17 +449,19 @@ class SqliteRoSource:
                                 tokens_used=0,
                                 tokens_saved=0,
                                 status=status_val,
-                                metadata={
-                                    "post_id": post_id,
-                                    "subreddit": r["subreddit"] if "subreddit" in cols else None,
-                                    "author": r["author"] if "author" in cols else None,
-                                    "llm_score": r["llm_score"] if "llm_score" in cols else None,
-                                    "rejected_reason": (
-                                        str(r["rejected_reason"])[:160]
-                                        if "rejected_reason" in cols and r["rejected_reason"]
-                                        else None
-                                    ),
-                                },
+                                metadata=self._sanitize_event_metadata(
+                                    {
+                                        "post_id": post_id,
+                                        "subreddit": r["subreddit"] if "subreddit" in cols else None,
+                                        "author": r["author"] if "author" in cols else None,
+                                        "llm_score": r["llm_score"] if "llm_score" in cols else None,
+                                        "rejected_reason": (
+                                            str(r["rejected_reason"])[:160]
+                                            if "rejected_reason" in cols and r["rejected_reason"]
+                                            else None
+                                        ),
+                                    }
+                                ),
                                 created_at=_norm_ts(created_raw),
                             )
                         )
@@ -285,7 +485,7 @@ class SqliteRoSource:
                                 tokens_used=0,
                                 tokens_saved=0,
                                 status=str(r["status"] if "status" in r.keys() else "OK"),
-                                metadata={},
+                                metadata=self._sanitize_event_metadata({}),
                                 created_at=_norm_ts(r["created_at"] if "created_at" in r.keys() else None),
                             )
                         )

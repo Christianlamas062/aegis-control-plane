@@ -79,6 +79,8 @@ class MirrorStorePort(Protocol):
         node_id: str,
         region: str,
         events: list[SourceTelemetryEvent],
+        *,
+        node_group: str = "security_core",
     ) -> list[MirroredEvent]: ...
 
     def query_events(
@@ -161,6 +163,7 @@ class SqliteMirrorStore:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     node_id TEXT NOT NULL,
                     region TEXT NOT NULL,
+                    node_group TEXT NOT NULL DEFAULT 'security_core',
                     source_event_id INTEGER NOT NULL,
                     trace_id TEXT NOT NULL,
                     tenant_id TEXT NOT NULL,
@@ -232,6 +235,17 @@ class SqliteMirrorStore:
                     created_at TEXT NOT NULL
                 );
                 """
+            )
+            cols = {
+                str(r[1])
+                for r in conn.execute("PRAGMA table_info(mirrored_telemetry_events)").fetchall()
+            }
+            if "node_group" not in cols:
+                conn.execute(
+                    "ALTER TABLE mirrored_telemetry_events ADD COLUMN node_group TEXT NOT NULL DEFAULT 'security_core'"
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_mirror_group_created ON mirrored_telemetry_events (node_group, created_at)"
             )
         finally:
             conn.close()
@@ -312,6 +326,8 @@ class SqliteMirrorStore:
         node_id: str,
         region: str,
         events: list[SourceTelemetryEvent],
+        *,
+        node_group: str = "security_core",
     ) -> list[MirroredEvent]:
         if not events:
             return []
@@ -323,14 +339,15 @@ class SqliteMirrorStore:
                 cur = conn.execute(
                     """
                     INSERT OR IGNORE INTO mirrored_telemetry_events (
-                        node_id, region, source_event_id, trace_id, tenant_id,
+                        node_id, region, node_group, source_event_id, trace_id, tenant_id,
                         component, stage, latency_ms, tokens_used, tokens_saved,
                         status, metadata_json, created_at, ingested_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         node_id,
                         region,
+                        node_group,
                         ev.source_event_id,
                         ev.trace_id,
                         ev.tenant_id,
@@ -351,6 +368,7 @@ class SqliteMirrorStore:
                             id=int(cur.lastrowid or 0),
                             node_id=node_id,
                             region=region,
+                            group=node_group,  # type: ignore[arg-type]
                             source_event_id=ev.source_event_id,
                             trace_id=ev.trace_id,
                             tenant_id=ev.tenant_id,
@@ -369,10 +387,13 @@ class SqliteMirrorStore:
 
     @staticmethod
     def _row_to_event(r: sqlite3.Row) -> MirroredEvent:
+        keys = r.keys()
+        raw_group = str(r["node_group"]) if "node_group" in keys and r["node_group"] else "security_core"
         return MirroredEvent(
             id=int(r["id"]),
             node_id=str(r["node_id"]),
             region=str(r["region"]),
+            group=raw_group,  # type: ignore[arg-type]
             source_event_id=int(r["source_event_id"]),
             trace_id=str(r["trace_id"]),
             tenant_id=str(r["tenant_id"]),

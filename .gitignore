@@ -1,6 +1,7 @@
 .env
 .env.*
 !**/.env.example
+config/control_plane.local.yaml
 *.pem
 *.key
 keys/
